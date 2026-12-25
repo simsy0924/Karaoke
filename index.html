@@ -783,6 +783,65 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
   text-align:center;
   font-variant-numeric:tabular-nums;
 }
+/* ---------- v3: 점수 숨기기 · 진행 안내 ---------- */
+.hide-score-row{
+  width:100%;
+  margin:0 0 8px;
+  min-height:44px;
+  padding:6px 10px;
+  border-radius:12px;
+  border:1px solid var(--line);
+  background:rgba(8,14,30,.55);
+}
+.hide-score-row .switch-text{font-size:13px}
+.hide-score-row .switch-text small{font-size:10.5px}
+.hide-score-row .switch-ui{width:46px;height:28px}
+.hide-score-row .switch-ui::after{width:20px;height:20px;top:3px;left:3px}
+.hide-score-row .switch:checked + .switch-ui::after{transform:translateX(18px)}
+.score-value.masked{
+  font-size:40px;
+  letter-spacing:.04em;
+  background:linear-gradient(180deg,#ffffff 10%,#d7c4ff 95%);
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+  filter:drop-shadow(0 0 14px rgba(157,107,255,.4));
+}
+.score-mask-note{
+  margin-top:2px;
+  padding:5px 12px;
+  border-radius:99px;
+  border:1px solid rgba(157,107,255,.45);
+  background:rgba(157,107,255,.12);
+  font-size:12px;
+  font-weight:800;
+  color:#d7c4ff;
+  text-align:center;
+}
+.live-bars-mask{
+  width:100%;
+  margin-top:4px;
+  padding:12px 10px;
+  border-radius:12px;
+  border:1px dashed var(--line-strong);
+  background:rgba(8,14,30,.5);
+  font-size:12px;
+  font-weight:700;
+  color:var(--muted);
+  text-align:center;
+  line-height:1.6;
+  word-break:keep-all;
+}
+.live-hint{
+  width:100%;
+  margin-top:6px;
+  font-size:11px;
+  font-weight:700;
+  color:var(--dim);
+  text-align:center;
+  line-height:1.5;
+  word-break:keep-all;
+}
 .result-badges{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-bottom:10px}
 .badge{
   display:inline-flex;
@@ -980,13 +1039,23 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
       </div>
 
       <div class="score-panel">
+        <label class="switch-row hide-score-row" for="hideScoreToggle" id="hideScoreRow">
+          <span class="switch-text">🙈 점수 숨기기
+            <small>부르는 동안 숨기고 결과에서 공개</small>
+          </span>
+          <input class="switch" type="checkbox" id="hideScoreToggle">
+          <span class="switch-ui" aria-hidden="true"></span>
+        </label>
         <div class="score-head">
           <span>현재 점수</span>
           <span class="score-mode-tag" id="liveModeTag">일반 채점 · 정수</span>
         </div>
         <div class="score-value" id="liveScore">0</div>
+        <div class="score-mask-note" id="liveScoreMask" hidden>🙈 점수는 결과에서 공개!</div>
         <div class="live-metrics" id="liveMetrics"></div>
+        <div class="live-bars-mask" id="liveBarsMask" hidden>🙈 항목별 점수는 끝나고 한 번에 보여 드릴게요</div>
         <div class="live-sub" id="liveSub">유효 최고음(지속 기준) -- · 완창률 --</div>
+        <div class="live-hint" id="liveHint">재생을 시작하면 완창률과 함께 결과가 집계돼요.</div>
       </div>
 
       <div class="transport">
@@ -1147,12 +1216,24 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     free: { label: '자유', bench: 72, base: 60, name: 'C5' }
   };
   var PREC_ITEMS = [
-    { key: 'stability', label: '음정 안정성', weight: 0.35 },
+    // v3: 비브라토 0.10 → 0.08, 음정 안정성 0.35 → 0.37로 재분배 (합계 1.00 유지)
+    { key: 'stability', label: '음정 안정성', weight: 0.37 },
     { key: 'volumeTiming', label: '성량·박자', weight: 0.20 },
     { key: 'longTone', label: '롱톤', weight: 0.15 },
-    { key: 'vibrato', label: '비브라토', weight: 0.10 },
+    { key: 'vibrato', label: '비브라토', weight: 0.08 },
     { key: 'highNote', label: '고음 처리', weight: 0.20 }
   ];
+  // v3: 정밀 채점 완화 기준 (초반부·빠른 곡에서 0점대 바닥으로 떨어지지 않게)
+  var LONG_RATIO_TARGET = 0.22;      // v2: 0.40 → 롱톤 비율 목표
+  var LONG_HOLD_TARGET = 2.5;        // v2: 4.0s → 최장 유지 목표(초)
+  var LONG_EARLY_VOCAL_SEC = 8.0;    // 이보다 짧은 발성 구간은 하한 보정
+  var LONG_EARLY_FLOOR = 0.30;       // vocalSec < 8s 구간 롱톤 최소 하한(30%)
+  var VIB_RATIO_TARGET = 0.14;       // v2: 0.30 → 비브라토 비율 목표
+  var VIB_STRAIGHT_FLOOR = 0.18;     // 스트레이트 보컬(비브라토 0%) 최소 가산
+  var HIGH_REACH_OFFSET = 14;        // v2: 10 → 고음 기준선(bench - 14) 완화
+  var HIDE_SCORE_KEY = 'mrKaraoke.hideScore.v1';
+  var SCORE_MASK_NOTE = '🙈 점수는 결과에서 공개!';
+  var BARS_MASK_NOTE = '🙈 항목별 점수는 끝나고 한 번에 보여 드릴게요';
   var GEN_ITEMS = [
     { key: 'cov', label: '발성률' },
     { key: 'cont', label: '지속성' },
@@ -1225,6 +1306,10 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
   var liveMrState = $('liveMrState');
 
   var liveScore = $('liveScore');
+  var liveScoreMask = $('liveScoreMask');
+  var liveBarsMask = $('liveBarsMask');
+  var liveHint = $('liveHint');
+  var hideScoreToggle = $('hideScoreToggle');
   var liveModeTag = $('liveModeTag');
   var liveMetrics = $('liveMetrics');
   var liveSub = $('liveSub');
@@ -1281,6 +1366,7 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     sensitivity: 60,
     volume: 0.85,
     micMode: 'speaker',   // v2: 'speaker' = 에코 제거 ON(기본) / 'earphone' = 에코 제거 OFF
+    hideScore: false,     // v3: 부르는 동안 라이브 점수 숨기기(결과 화면에서는 항상 공개)
     duration: 0,
     sessionActive: false,
     resultShown: false
@@ -1446,35 +1532,52 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     var loud = s.vocalLoudCount > 0 ? clamp(0.3 + 0.7 * clamp(avgMargin / 12, 0, 1), 0, 1) : 0;
     var volumeTiming = 100 * clamp(0.70 * covEff + 0.15 * cont + 0.15 * loud, 0, 1);
 
+    // v3: 롱톤 완화 — 비율 목표 0.22, 최장 유지 2.5s, sqrt 소프트 커브 + 짧은 발성(vocalSec<8s) 하한 보정
     var longTone = 0;
     if (s.vocalSec > 0.5) {
       var longRatio = clamp(s.longToneSec / s.vocalSec, 0, 1);
-      longTone = 100 * clamp(0.6 * clamp(longRatio / 0.40, 0, 1) + 0.4 * clamp(s.longestHold / 4, 0, 1), 0, 1);
+      var ltRaw = 0.6 * clamp(longRatio / LONG_RATIO_TARGET, 0, 1) + 0.4 * clamp(s.longestHold / LONG_HOLD_TARGET, 0, 1);
+      longTone = 100 * clamp(Math.sqrt(clamp(ltRaw, 0, 1)), 0, 1);
+      if (s.vocalSec < LONG_EARLY_VOCAL_SEC) {
+        var earlySoft = Math.sqrt(clamp(s.vocalSec / LONG_EARLY_VOCAL_SEC, 0, 1));
+        var earlyFloor = 100 * LONG_EARLY_FLOOR * earlySoft;
+        if (longTone < earlyFloor) longTone = earlyFloor;
+      }
+      longTone = clamp(longTone, 0, 100);
     }
 
+    // v3: 비브라토 완화 — 비율 목표 0.14, 스트레이트 보컬(0%)에도 최소 가산
     var vibrato = 0;
     if (s.vocalSec > 0.5) {
       var vibRatio = clamp(s.vibTime / s.vocalSec, 0, 1);
-      vibrato = 100 * clamp(vibRatio / 0.30, 0, 1);
+      var hasSustain = s.sustainedSec > 0.5 || ((s.sustainedLog || []).length > 0);
+      var vibFloor = hasSustain ? VIB_STRAIGHT_FLOOR : 0;
+      vibrato = 100 * clamp(vibFloor + (1 - vibFloor) * clamp(vibRatio / VIB_RATIO_TARGET, 0, 1), 0, 1);
     }
 
+    // v3: 고음 처리 완화 — 기준선 bench-14, 저음부 기본 곡선 추가
     var ref = REFS[state.ref] || REFS.male;
     var highNote = 0;
     // v2: 1프레임 튐을 막기 위해 "지속 기준"으로 인정된 음정(sustainedLog)만 고음 후보로 사용
     var slog = s.sustainedLog || [];
     if (slog.length > 0) {
       var maxMidi = -Infinity;
-      var hiSum = 0, hiN = 0;
+      var hiSum = 0, hiN = 0, allSum = 0;
       for (var i = 0; i < slog.length; i++) {
         if (slog[i].m > maxMidi) maxMidi = slog[i].m;
+        allSum += slog[i].it;
+        if (slog[i].m >= ref.bench - 5) { hiSum += slog[i].it; hiN++; }
       }
-      for (var j = 0; j < slog.length; j++) {
-        var p = slog[j];
-        if (p.m >= ref.bench - 5) { hiSum += p.it; hiN++; }
-      }
-      var reach = clamp((maxMidi - (ref.bench - 10)) / 12, 0, 1);
+      var allStab = clamp(allSum / slog.length, 0, 1);
       var hiStab = hiN > 0 ? hiSum / hiN : 0;
-      highNote = 100 * clamp(0.55 * reach + 0.45 * hiStab, 0, 1);
+      var reachFloor = ref.bench - HIGH_REACH_OFFSET;
+      var reach = clamp((maxMidi - reachFloor) / 12, 0, 1);
+      // 저음부 기본 곡선: 기준선(bench-14) 아래로 5반음까지 부드럽게 열리는 저음 게이트
+      var lowGate = clamp((maxMidi - (reachFloor - 5)) / 5, 0, 1);
+      var baseCurve = 0.18 * allStab * lowGate;
+      // 고음 구간(bench-5 이상)에 닿으면 그 구간 안정도, 저음부만 있으면 전체 지속 안정도의 55%로 보정
+      var stabForHigh = hiN > 0 ? hiStab : 0.55 * allStab * lowGate;
+      highNote = 100 * clamp(baseCurve + 0.47 * reach + 0.35 * stabForHigh, 0, 1);
     }
 
     var items = {
@@ -2250,14 +2353,34 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     else monitorState.textContent = rt.micActive ? '채점 중' : '목소리를!';
 
     var active = state.sessionActive;
-    if (state.mode === 'precision') {
-      var txtP = (active ? livePrecision.total : 0).toFixed(2);
-      if (liveScore.textContent !== txtP) liveScore.textContent = txtP;
-      liveScore.classList.add('prec');
-    } else {
-      var txtG = String(Math.round(active ? liveGeneral.score : 0));
-      if (liveScore.textContent !== txtG) liveScore.textContent = txtG;
+    var masked = !!state.hideScore;
+    // v3: 점수 숨기기 ON — 라이브 점수 숫자를 마스킹하고 안내 문구를 보여 준다
+    if (masked) {
+      var maskTxt = state.mode === 'precision' ? '••.••' : '— . —';
+      if (liveScore.textContent !== maskTxt) liveScore.textContent = maskTxt;
       liveScore.classList.remove('prec');
+      liveScore.classList.add('masked');
+      liveScore.setAttribute('aria-label', '점수 숨김 — 결과에서 공개');
+      liveScoreMask.hidden = false;
+      liveMetrics.hidden = true;
+      liveBarsMask.hidden = false;
+      if (liveScoreMask.textContent !== SCORE_MASK_NOTE) liveScoreMask.textContent = SCORE_MASK_NOTE;
+      if (liveBarsMask.textContent !== BARS_MASK_NOTE) liveBarsMask.textContent = BARS_MASK_NOTE;
+    } else {
+      liveScore.classList.remove('masked');
+      if (liveScore.getAttribute('aria-label') !== null) liveScore.removeAttribute('aria-label');
+      liveScoreMask.hidden = true;
+      liveMetrics.hidden = false;
+      liveBarsMask.hidden = true;
+      if (state.mode === 'precision') {
+        var txtP = (active ? livePrecision.total : 0).toFixed(2);
+        if (liveScore.textContent !== txtP) liveScore.textContent = txtP;
+        liveScore.classList.add('prec');
+      } else {
+        var txtG = String(Math.round(active ? liveGeneral.score : 0));
+        if (liveScore.textContent !== txtG) liveScore.textContent = txtG;
+        liveScore.classList.remove('prec');
+      }
     }
 
     var rows = liveMetrics.children;
@@ -2267,6 +2390,12 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
       var fill = row.querySelector('.metric-fill');
       var val = row.querySelector('.metric-val');
       if (!fill || !val) continue;
+      if (masked) {
+        // v3: 숫자·채움 길이를 DOM에도 남기지 않음
+        if (fill.style.width !== '0%') fill.style.width = '0%';
+        if (val.textContent !== '·') val.textContent = '·';
+        continue;
+      }
       var v = 0, txt = '0';
       if (state.mode === 'precision') {
         v = active ? livePrecision.items[key] : 0;
@@ -2282,8 +2411,37 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
 
     var lh = (active && session.validMaxMidi !== null) ? midiToNote(session.validMaxMidi) : '--';
     var compNow = active ? completionOf(session) : null;
-    var subTxt = '유효 최고음(지속 기준) ' + lh + ' · 완창률 ' + (compNow === null ? '--' : Math.round(compNow * 100) + '%');
+    var compTxt = compNow === null ? '--' : Math.round(compNow * 100) + '%';
+    var subTxt = '유효 최고음(지속 기준) ' + lh + ' · 완창률 ' + compTxt;
     if (liveSub.textContent !== subTxt) liveSub.textContent = subTxt;
+
+    // v3: 진행 중 안내 — 완창 전에는 결과 집계 중임과 완창률을 함께 보여 준다
+    var hintTxt;
+    if (!active) {
+      hintTxt = masked ? '🙈 점수 숨기기 ON — 결과 화면에서 한 번에 공개돼요' : '재생을 시작하면 완창률과 함께 결과가 집계돼요.';
+    } else if (masked) {
+      hintTxt = '🙈 결과 집계 중 · 완창률 ' + compTxt + ' · 점수는 끝나고 한 번에 공개!';
+    } else if (compNow !== null && compNow < PARTIAL_COMPLETION) {
+      hintTxt = '⏳ 결과 집계 중 · 완창률 ' + compTxt + ' — 초반부는 점수가 크게 바뀔 수 있어요';
+    } else {
+      hintTxt = '⏳ 결과 집계 중 · 완창률 ' + compTxt + ' — 끝까지 부르면 결과가 확정돼요';
+    }
+    if (liveHint.textContent !== hintTxt) liveHint.textContent = hintTxt;
+  }
+
+  // v3: 점수 숨기기 설정 (localStorage에 저장해 다음에도 유지)
+  function loadHideScoreSetting() {
+    try { state.hideScore = localStorage.getItem(HIDE_SCORE_KEY) === '1'; }
+    catch (e) { state.hideScore = false; }
+    if (hideScoreToggle) hideScoreToggle.checked = !!state.hideScore;
+  }
+
+  function setHideScore(on, silent) {
+    state.hideScore = !!on;
+    if (hideScoreToggle) hideScoreToggle.checked = state.hideScore;
+    try { localStorage.setItem(HIDE_SCORE_KEY, state.hideScore ? '1' : '0'); } catch (e) {}
+    updateLiveDom();
+    if (!silent) toast(state.hideScore ? '🙈 점수 숨기기 ON — 결과 화면에서 공개돼요!' : '👀 점수 숨기기 OFF — 실시간 점수를 다시 보여 드려요');
   }
 
   function updateSeekUI(t) {
@@ -2916,6 +3074,7 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     var note;
     if (mode === 'precision') {
       note = '정밀 채점은 원곡 보컬 멜로디 정답 없이 내 목소리의 음정 안정성·기술·발성을 채점했어요. 고음 기준: ' + rf.label + ' ' + rf.name + '. 최고음·고음 점수는 0.2초 이상 지속된 음정만 인정해요(유효 최고음).';
+      note += ' 초반부·빠른 곡에서도 바닥 점수가 되지 않도록 롱톤(22%·2.5초)·비브라토(14%)·고음 기준선(' + rf.name + ' 기준 -14반음)을 완화한 v3 기준을 적용했고, 가중치는 음정 안정성 37%·성량·박자 20%·롱톤 15%·비브라토 8%·고음 처리 20%예요.';
     } else {
       note = '일반 채점은 반주가 흐르는 구간에서 내 목소리가 기준 음량 이상으로 들어온 비율과 지속성으로 점수를 냈어요. 최고음은 0.2초 이상 지속된 음정만 인정해요(유효 최고음).';
     }
@@ -3750,6 +3909,7 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
 
     // 옵션
     demoToggle.addEventListener('change', onDemoToggle);
+    hideScoreToggle.addEventListener('change', function () { setHideScore(!!hideScoreToggle.checked); });
     micModeSpeaker.addEventListener('click', function () { setMicMode('speaker'); });
     micModeEarphone.addEventListener('click', function () { setMicMode('earphone'); });
     btnMicTest.addEventListener('click', onMicTestClick);
@@ -3853,6 +4013,7 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
     renderRecords();
     buildLiveMetrics();
     renderLyricsEmpty();
+    loadHideScoreSetting();
     updateMicModeUI();
     updateSourceBadge();
     updateTransportButtons();
@@ -3899,7 +4060,20 @@ input[type="range"]:focus-visible{outline:2px solid var(--cyan);outline-offset:2
       getRt: function () { return rt; },
       HIGH_SUSTAIN_MIN_SEC: HIGH_SUSTAIN_MIN_SEC,
       HIGH_SUSTAIN_MIN_FRAMES: HIGH_SUSTAIN_MIN_FRAMES,
-      FULL_COMPLETION: FULL_COMPLETION
+      FULL_COMPLETION: FULL_COMPLETION,
+      // v3 테스트 훅
+      PREC_ITEMS: PREC_ITEMS,
+      setHideScore: setHideScore,
+      isHideScore: function () { return !!state.hideScore; },
+      loadHideScoreSetting: loadHideScoreSetting,
+      HIDE_SCORE_KEY: HIDE_SCORE_KEY,
+      LONG_RATIO_TARGET: LONG_RATIO_TARGET,
+      LONG_HOLD_TARGET: LONG_HOLD_TARGET,
+      LONG_EARLY_VOCAL_SEC: LONG_EARLY_VOCAL_SEC,
+      VIB_RATIO_TARGET: VIB_RATIO_TARGET,
+      VIB_STRAIGHT_FLOOR: VIB_STRAIGHT_FLOOR,
+      HIGH_REACH_OFFSET: HIGH_REACH_OFFSET,
+      updateLiveDom: updateLiveDom
     };
   }
 
